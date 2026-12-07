@@ -123,8 +123,14 @@ final class WP_SMTP {
 		$phpmailer->SMTPAutoTLS = 'none' !== $settings['encryption'];
 
 		if ( ! empty( $settings['from_email'] ) && is_email( $settings['from_email'] ) ) {
-			$from_name = ! empty( $settings['from_name'] ) ? $settings['from_name'] : get_bloginfo( 'name' );
-			$phpmailer->setFrom( $settings['from_email'], $from_name, (bool) $settings['force_from'] );
+			$from_name   = ! empty( $settings['from_name'] ) ? $settings['from_name'] : get_bloginfo( 'name' );
+			$site_host   = wp_parse_url( home_url(), PHP_URL_HOST );
+			$default_from = $site_host ? 'wordpress@' . $site_host : '';
+
+			// Respect a sender set by another plugin unless forcing is enabled.
+			if ( ! empty( $settings['force_from'] ) || empty( $phpmailer->From ) || ( $default_from && strtolower( $default_from ) === strtolower( $phpmailer->From ) ) ) {
+				$phpmailer->setFrom( $settings['from_email'], $from_name );
+			}
 		}
 	}
 
