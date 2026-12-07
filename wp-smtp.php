@@ -91,6 +91,8 @@ final class WP_SMTP {
 		$password = isset( $input['password'] ) ? (string) wp_unslash( $input['password'] ) : '';
 		if ( '' === $password ) {
 			$password = $previous['password'];
+		} else {
+			$password = $this->encrypt_password( $password );
 		}
 
 		return array(
@@ -106,6 +108,51 @@ final class WP_SMTP {
 		);
 	}
 
+	/**
+	 * Encrypt SMTP credentials before storing them in the WordPress options table.
+	 * The encryption key is derived from the site's WordPress authentication salt.
+	 */
+	private function encrypt_password( $password ) {
+		if ( ! function_exists( 'openssl_encrypt' ) || ! function_exists( 'openssl_random_pseudo_bytes' ) ) {
+			return $password;
+		}
+
+		$iv = openssl_random_pseudo_bytes( 16 );
+		if ( false === $iv ) {
+			return $password;
+		}
+
+		$key = hash( 'sha256', wp_salt( 'auth' ), true );
+		$encrypted = openssl_encrypt( $password, 'aes-256-cbc', $key, OPENSSL_RAW_DATA, $iv );
+
+		return false === $encrypted ? $password : 'enc:' . base64_encode( $iv . $encrypted );
+	}
+
+	/**
+	 * Decrypt a stored SMTP password. Plaintext values remain supported for older installs.
+	 */
+	private function decrypt_password( $password ) {
+		if ( 0 !== strpos( (string) $password, 'enc:' ) ) {
+			return (string) $password;
+		}
+
+		if ( ! function_exists( 'openssl_decrypt' ) ) {
+			return '';
+		}
+
+		$payload = base64_decode( substr( $password, 4 ), true );
+		if ( false === $payload || strlen( $payload ) <= 16 ) {
+			return '';
+		}
+
+		$iv = substr( $payload, 0, 16 );
+		$data = substr( $payload, 16 );
+		$key = hash( 'sha256', wp_salt( 'auth' ), true );
+		$decrypted = openssl_decrypt( $data, 'aes-256-cbc', $key, OPENSSL_RAW_DATA, $iv );
+
+		return false === $decrypted ? '' : $decrypted;
+	}
+
 	public function configure_phpmailer( $phpmailer ) {
 		$settings = wp_parse_args( get_option( self::OPTION_NAME, array() ), $this->defaults() );
 
@@ -118,7 +165,7 @@ final class WP_SMTP {
 		$phpmailer->Port        = (int) $settings['port'];
 		$phpmailer->SMTPAuth    = ! empty( $settings['auth'] );
 		$phpmailer->Username    = $settings['username'];
-		$phpmailer->Password    = $settings['password'];
+		$phpmailer->Password    = $this->decrypt_password( $settings['password'] );
 		$phpmailer->SMTPSecure  = 'none' === $settings['encryption'] ? '' : $settings['encryption'];
 		$phpmailer->SMTPAutoTLS = 'none' !== $settings['encryption'];
 
