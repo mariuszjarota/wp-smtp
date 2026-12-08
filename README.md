@@ -23,5 +23,5 @@ This repository is named `wp-smtp`, matching the installed plugin directory. The
 
 ## Requirements
 
-- WordPress 6.2+
+- WordPress 7.1.5+ (tested up to 7.2)
 - PHP 7.4+
