@@ -396,6 +396,8 @@ final class WP_SMTP {
 
 		if ( ! empty( $settings['password'] ) && 0 !== strpos( (string) $settings['password'], self::ENCRYPTION_PREFIX ) ) {
 			echo '<div class="notice notice-warning"><p>' . esc_html__( 'WP SMTP found a legacy SMTP password. It will be migrated to authenticated encryption when the next email is sent. Keep your WordPress authentication salts unchanged until migration completes, or define WP_SMTP_ENCRYPTION_KEY as documented in the README.', 'wp-smtp' ) . '</p></div>';
+		} elseif ( ! empty( $settings['password'] ) && false === $this->decrypt_password( $settings['password'] ) ) {
+			echo '<div class="notice notice-error"><p>' . esc_html__( 'WP SMTP cannot decrypt the saved SMTP password. Restore the original WP_SMTP_ENCRYPTION_KEY/WordPress salts or enter the SMTP password again.', 'wp-smtp' ) . '</p></div>';
 		}
 	}
 
