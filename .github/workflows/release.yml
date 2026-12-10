@@ -10,41 +10,65 @@ permissions:
   contents: read
 
 concurrency:
-  group: wp-smtp-release-${{ github.ref }}
+  group: wp-smtp-release-${ github.ref }
   cancel-in-progress: true
 
 jobs:
   php:
-    name: PHP ${{ matrix.php }} syntax
+    name: PHP ${ matrix.php } syntax
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
         php: ['7.4', '8.2', '8.3']
     steps:
-      - uses: actions/checkout@v4
-      - uses: shivammathur/setup-php@v2
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962
         with:
-          php-version: ${{ matrix.php }}
+          php-version: ${ matrix.php }
           coverage: none
       - name: Lint PHP files
         run: find . -name '*.php' -not -path './.git/*' -print0 | xargs -0 -n1 php -l
 
-  wordpress:
-    name: WordPress ${{ matrix.wordpress }} activation test
+  security:
+    name: Static security and secret scanning
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962
+        with:
+          php-version: '8.3'
+          tools: composer:v2
+          coverage: none
+      - name: Install WordPress Coding Standards
+        run: |
+          composer global config allow-plugins.dealerdirect/phpcodesniffer-composer-installer true
+          composer global require --no-interaction --no-progress wp-coding-standards/wpcs:^3.2
+          echo "$HOME/.composer/vendor/bin" >> "$GITHUB_PATH"
+      - name: Run targeted WordPress security sniffs
+        run: |
+          phpcs --standard=WordPress --extensions=php --sniffs=WordPress.Security.EscapeOutput,WordPress.Security.NonceVerification,WordPress.Security.ValidatedSanitizedInput wp-smtp.php
+      - name: Scan all Git history for secrets
+        run: |
+          docker run --rm -v "$PWD:/repo" zricethezav/gitleaks:v8.24.2 detect --source=/repo --log-opts=--all --redact --exit-code=1
+
+  wordpress:
+    name: WordPress ${ matrix.wordpress } activation and security tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
         wordpress: ['7.1.5', '7.2']
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
       - name: Configure WordPress test environment
         run: |
           cat > .wp-env.json <<'JSON'
           {
-            "core": "WordPress/WordPress#${{ matrix.wordpress }}",
+            "core": "WordPress/WordPress#${ matrix.wordpress }",
             "plugins": ["."],
             "testsEnvironment": false
           }
@@ -56,16 +80,20 @@ jobs:
           npx --yes --package=@wordpress/env wp-env run cli wp plugin activate wp-smtp
           npx --yes --package=@wordpress/env wp-env run cli wp eval '
             if ( ! class_exists( "WP_SMTP" ) || ! is_plugin_active( "wp-smtp/wp-smtp.php" ) ) {
-              fwrite( STDERR, "WP SMTP failed to load or activate.\\n" ); exit( 1 );
+              fwrite( STDERR, "WP SMTP failed to load or activate.\n" ); exit( 1 );
             }
-            if ( ! has_action( "phpmailer_init", array( new WP_SMTP(), "configure_phpmailer" ) ) ) {
-              // The plugin registers the integration during construction; verify the hook exists.
-              if ( false === has_action( "phpmailer_init" ) ) {
-                fwrite( STDERR, "PHPMailer integration hook is missing.\\n" ); exit( 1 );
-              }
+            if ( false === has_action( "phpmailer_init" ) ) {
+              fwrite( STDERR, "PHPMailer integration hook is missing.\n" ); exit( 1 );
             }
-            echo "WP SMTP activated and PHPMailer integration registered.\\n";
+            echo "WP SMTP activated and PHPMailer integration registered.\n";
           '
+      - name: Test credential encryption and legacy migration
+        run: npx --yes --package=@wordpress/env wp-env run cli wp eval-file wp-content/plugins/wp-smtp/tests/security-smoke.php
+      - name: Run WordPress Plugin Check
+        if: matrix.wordpress == '7.2'
+        run: |
+          npx --yes --package=@wordpress/env wp-env run cli wp plugin install plugin-check --activate
+          npx --yes --package=@wordpress/env wp-env run cli wp plugin check wp-smtp --format=table
       - name: Stop WordPress
         if: always()
         run: npx --yes --package=@wordpress/env wp-env stop || true
@@ -73,29 +101,30 @@ jobs:
   build:
     name: Build immutable release candidate
     if: github.event_name != 'pull_request'
-    needs: [php, wordpress]
+    needs: [php, wordpress, security]
     runs-on: ubuntu-latest
     outputs:
-      version: ${{ steps.version.outputs.value }}
-      skip_release: ${{ steps.version.outputs.skip_release }}
+      version: ${ steps.version.outputs.value }
+      skip_release: ${ steps.version.outputs.skip_release }
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           fetch-depth: 0
       - name: Calculate semantic version from published release
         id: version
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${ github.token }
         shell: bash
         run: |
           set -euo pipefail
           git fetch --force --tags origin
-          CURRENT="$(php -r '$s=file_get_contents("wp-smtp.php"); if (preg_match("/^ \\* Version: ([0-9][0-9A-Za-z.+-]*)/m", $s, $m)) { echo $m[1]; }')"
+          CURRENT="$(php -r '$s=file_get_contents("wp-smtp.php"); if (preg_match("/^ \* Version: ([0-9][0-9A-Za-z.+-]*)/m", $s, $m)) { echo $m[1]; }')"
           test -n "$CURRENT"
           PREVIOUS_TAG="$(gh release list --repo "$GITHUB_REPOSITORY" --limit 1 --json tagName --jq '.[0].tagName // ""')"
           if [[ -n "$PREVIOUS_TAG" ]]; then
-            CHANGES="$(git diff --name-only "$PREVIOUS_TAG" HEAD -- '*.php' 'assets/**' 'readme.txt' 'README.md')"
+            CHANGES="$(git diff --name-only "$PREVIOUS_TAG" HEAD -- 'wp-smtp.php' 'assets/**' 'languages/**' 'vendor/**')"
             if [[ -z "$CHANGES" ]]; then
+              echo "Documentation-only or non-runtime changes detected; release skipped."
               echo "value=$CURRENT" >> "$GITHUB_OUTPUT"
               echo "skip_release=true" >> "$GITHUB_OUTPUT"
               exit 0
@@ -108,19 +137,23 @@ jobs:
           fi
           IFS='.' read -r MAJOR MINOR PATCH <<< "$BASE"
           MESSAGES="$(git log --format=%B "$RANGE" 2>/dev/null || true)"
-          if grep -Eiq 'BREAKING CHANGE:|^[[:alnum:]]+(\\([^)]*\\))?!:|\\[major\\]' <<< "$MESSAGES"; then
+          if grep -Eiq 'BREAKING CHANGE:|^[[:alnum:]]+(\([^)]*\))?!:|\[major\]' <<< "$MESSAGES"; then
             MAJOR=$((MAJOR + 1)); MINOR=0; PATCH=0
-          elif grep -Eiq '^(feat|feature)(\\([^)]*\\))?:|\\[minor\\]' <<< "$MESSAGES"; then
+          elif grep -Eiq '^(feat|feature)(\([^)]*\))?:|\[minor\]' <<< "$MESSAGES"; then
             MINOR=$((MINOR + 1)); PATCH=0
           else
             PATCH=$((PATCH + 1))
           fi
           VERSION="$MAJOR.$MINOR.$PATCH"
           VERSION="$VERSION" php -r '
-            $p = "wp-smtp.php"; $s = file_get_contents($p); $v = getenv("VERSION");
-            $s = preg_replace_callback("/^( \\* Version: )[0-9]+\\.[0-9]+\\.[0-9]+.*$/m", function ($m) use ($v) { return $m[1] . $v; }, $s, 1, $count);
-            if (1 !== $count) { fwrite(STDERR, "Could not update plugin version header.\\n"); exit(1); }
-            file_put_contents($p, $s);
+            $version = getenv("VERSION");
+            $plugin = file_get_contents("wp-smtp.php");
+            $plugin = preg_replace_callback("/^( \* Version: )[0-9]+\\.[0-9]+\\.[0-9]+.*$/m", function ($m) use ($version) { return $m[1] . $version; }, $plugin, 1, $plugin_count);
+            $readme = file_get_contents("readme.txt");
+            $readme = preg_replace("/^Stable tag: .+$/m", "Stable tag: " . $version, $readme, 1, $readme_count);
+            if (1 !== $plugin_count || 1 !== $readme_count) { fwrite(STDERR, "Could not update plugin/readme version metadata.\n"); exit(1); }
+            file_put_contents("wp-smtp.php", $plugin);
+            file_put_contents("readme.txt", $readme);
           '
           echo "value=$VERSION" >> "$GITHUB_OUTPUT"
           echo "skip_release=false" >> "$GITHUB_OUTPUT"
@@ -129,12 +162,12 @@ jobs:
         run: |
           set -euo pipefail
           SLUG="${GITHUB_REPOSITORY#*/}"
-          mkdir -p "dist/$SLUG"
-          rsync -a ./ "dist/$SLUG/" --exclude '.git' --exclude '.github' --exclude 'dist' --exclude '.wp-env*' --exclude 'node_modules'
+          mkdir -p "dist/${SLUG}"
+          rsync -a ./ "dist/${SLUG}/" --exclude '.git' --exclude '.github' --exclude 'dist' --exclude '.wp-env*' --exclude 'node_modules'
           cd dist
-          zip -qr "$SLUG.zip" "$SLUG"
-          unzip -t "$SLUG.zip"
-      - uses: actions/upload-artifact@v4
+          zip -qr "${SLUG}.zip" "${SLUG}"
+          unzip -t "${SLUG}.zip"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: steps.version.outputs.skip_release != 'true'
         with:
           name: wordpress-build
@@ -143,7 +176,7 @@ jobs:
           retention-days: 14
 
   packaged-compatibility:
-    name: Install release ZIP on WordPress ${{ matrix.wordpress }}
+    name: Install release ZIP on WordPress ${ matrix.wordpress }
     if: needs.build.outputs.skip_release != 'true'
     needs: build
     runs-on: ubuntu-latest
@@ -153,7 +186,7 @@ jobs:
       matrix:
         wordpress: ['7.1.5', '7.2']
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           name: wordpress-build
           path: dist
@@ -165,12 +198,14 @@ jobs:
           unzip -q dist/wp-smtp.zip -d extracted
           test -f extracted/wp-smtp/wp-smtp.php
           HEADER_VERSION="$(grep -m1 'Version:' extracted/wp-smtp/wp-smtp.php | awk -F': ' '{print $2}')"
-          test "$HEADER_VERSION" = "${{ needs.build.outputs.version }}"
+          README_VERSION="$(grep -m1 '^Stable tag:' extracted/wp-smtp/readme.txt | awk -F': ' '{print $2}')"
+          test "$HEADER_VERSION" = "${ needs.build.outputs.version }"
+          test "$README_VERSION" = "${ needs.build.outputs.version }"
       - name: Configure clean WordPress
         run: |
           cat > .wp-env.json <<'JSON'
           {
-            "core": "WordPress/WordPress#${{ matrix.wordpress }}",
+            "core": "WordPress/WordPress#${ matrix.wordpress }",
             "plugins": [],
             "testsEnvironment": false
           }
@@ -185,9 +220,9 @@ jobs:
           npx --yes --package=@wordpress/env wp-env run cli wp plugin install /tmp/wp-smtp.zip --activate
           npx --yes --package=@wordpress/env wp-env run cli wp eval '
             if ( ! class_exists( "WP_SMTP" ) || ! is_plugin_active( "wp-smtp/wp-smtp.php" ) || false === has_action( "phpmailer_init" ) ) {
-              fwrite( STDERR, "Packaged WP SMTP failed activation or PHPMailer integration.\\n" ); exit( 1 );
+              fwrite( STDERR, "Packaged ZIP failed activation or PHPMailer integration.\n" ); exit( 1 );
             }
-            echo "Packaged ZIP installed and activated.\\n";
+            echo "Packaged ZIP installed and activated.\n";
           '
       - name: Stop WordPress
         if: always()
@@ -201,13 +236,13 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: ${{ github.sha }}
+          ref: ${ github.sha }
           fetch-depth: 0
       - name: Commit version, tag and push
         env:
-          VERSION: ${{ needs.build.outputs.version }}
+          VERSION: ${ needs.build.outputs.version }
         run: |
           set -euo pipefail
           git config user.name "github-actions[bot]"
@@ -215,34 +250,38 @@ jobs:
           git fetch origin "$GITHUB_REF_NAME"
           test "$(git rev-parse FETCH_HEAD)" = "$GITHUB_SHA"
           VERSION="$VERSION" php -r '
-            $p = "wp-smtp.php"; $s = file_get_contents($p); $v = getenv("VERSION");
-            $s = preg_replace_callback("/^( \\* Version: )[0-9]+\\.[0-9]+\\.[0-9]+.*$/m", function ($m) use ($v) { return $m[1] . $v; }, $s, 1, $count);
-            if (1 !== $count) { fwrite(STDERR, "Could not write release version.\\n"); exit(1); }
-            file_put_contents($p, $s);
+            $version = getenv("VERSION");
+            $plugin = file_get_contents("wp-smtp.php");
+            $plugin = preg_replace_callback("/^( \* Version: )[0-9]+\\.[0-9]+\\.[0-9]+.*$/m", function ($m) use ($version) { return $m[1] . $version; }, $plugin, 1, $plugin_count);
+            $readme = file_get_contents("readme.txt");
+            $readme = preg_replace("/^Stable tag: .+$/m", "Stable tag: " . $version, $readme, 1, $readme_count);
+            if (1 !== $plugin_count || 1 !== $readme_count) { fwrite(STDERR, "Could not write release version metadata.\n"); exit(1); }
+            file_put_contents("wp-smtp.php", $plugin);
+            file_put_contents("readme.txt", $readme);
           '
-          git add wp-smtp.php
+          git add wp-smtp.php readme.txt
           if ! git diff --cached --quiet; then git commit -m "chore(release): v$VERSION [skip ci]"; fi
           git tag "v$VERSION"
           git push --atomic origin "HEAD:refs/heads/$GITHUB_REF_NAME" "refs/tags/v$VERSION"
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           name: wordpress-build
           path: dist
       - name: Publish tested ZIP asset
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65
         with:
-          tag_name: v${{ needs.build.outputs.version }}
-          name: WP SMTP v${{ needs.build.outputs.version }}
+          tag_name: v${ needs.build.outputs.version }
+          name: WP SMTP v${ needs.build.outputs.version }
           files: dist/wp-smtp.zip
           generate_release_notes: true
           make_latest: true
 
   pull-request-build:
     if: github.event_name == 'pull_request'
-    needs: [php, wordpress]
+    needs: [php, wordpress, security]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
       - name: Build PR ZIP
         run: |
           mkdir -p dist/wp-smtp
@@ -250,7 +289,7 @@ jobs:
           cd dist
           zip -qr wp-smtp.zip wp-smtp
           unzip -t wp-smtp.zip
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: wordpress-pr-build
           path: dist/wp-smtp.zip
