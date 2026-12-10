@@ -1,0 +1,6 @@
+{
+  "type": "plugin",
+  "slug": "wp-smtp",
+  "name": "WP SMTP",
+  "version": "1.1.3"
+}
