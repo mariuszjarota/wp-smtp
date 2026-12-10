@@ -49,10 +49,17 @@ $assert( $secret === $invoke( 'decrypt_password', array( $secret ) ), 'legacy pl
 
 $option_name = 'wp_smtp_settings';
 $original = get_option( $option_name, false );
+
+update_option( $option_name, array( 'password' => $legacy_value ), false );
+$migrated_legacy = $invoke( 'get_smtp_password', array( $legacy_value ) );
+$migrated_options = get_option( $option_name, array() );
+$assert( $secret === $migrated_legacy, 'legacy CBC password remains usable during migration' );
+$assert( isset( $migrated_options['password'] ) && 0 === strpos( $migrated_options['password'], 'enc:v2:' ), 'legacy CBC ciphertext is replaced with GCM ciphertext' );
+
 update_option( $option_name, array( 'password' => $secret ), false );
 $migrated_plaintext = $invoke( 'get_smtp_password', array( $secret ) );
 $migrated_options = get_option( $option_name, array() );
-$assert( $secret === $migrated_plaintext, 'legacy password remains usable during migration' );
+$assert( $secret === $migrated_plaintext, 'legacy plaintext password remains usable during migration' );
 $assert( isset( $migrated_options['password'] ) && 0 === strpos( $migrated_options['password'], 'enc:v2:' ), 'legacy plaintext is replaced in the options table with GCM ciphertext' );
 
 if ( false === $original ) {
