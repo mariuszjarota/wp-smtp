@@ -28,7 +28,7 @@ By default, the encryption key is derived from the WordPress AUTH salt. This is 
 define( 'WP_SMTP_ENCRYPTION_KEY', 'replace-with-a-unique-random-secret-at-least-32-characters-long' );
 ```
 
-Generate a unique value, for example with openssl rand -hex 32. Keep it outside version control, back it up securely, and use the same value when restoring the site. Do not publish it, put it in a support ticket, or reuse it on other sites. If this constant is introduced after credentials were saved using the WordPress salt, first keep the old salt available until the old credentials have been migrated and re-saved under the dedicated key.
+Generate a unique value, for example with openssl rand -hex 32. Keep it outside version control, back it up securely, and use the same value when restoring the site. Do not publish it, put it in a support ticket, or reuse it on other sites. Set this constant before saving credentials or before upgrading to the AES-GCM version. If credentials have already been encrypted by this version using the WordPress salt, adding or changing the constant will make them unreadable; remove the constant to restore the previous key, or re-enter and save the SMTP password after choosing the new key.
 
 Older enc: AES-CBC values and historical plaintext values remain readable for migration. When WordPress next sends mail through the plugin, the credential is re-encrypted and the stored option is updated to the enc:v2: AES-GCM format. If the original WordPress salt has already changed, legacy CBC credentials cannot be recovered by the plugin; enter the SMTP password again.
 
