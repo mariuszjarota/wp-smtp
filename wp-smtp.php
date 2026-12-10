@@ -423,6 +423,7 @@ final class WP_SMTP {
 	}
 
 	public function render_test_notice() {
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended,WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Read-only query parameter selects a fixed notice and does not change site state.
 		$result = isset( $_GET['wp-smtp-test'] ) ? sanitize_key( wp_unslash( $_GET['wp-smtp-test'] ) ) : '';
 
 		if ( ! current_user_can( 'manage_options' ) || '' === $result ) {
