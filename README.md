@@ -22,7 +22,7 @@ Common settings are port 587 with STARTTLS or port 465 with SSL. Your email prov
 
 New SMTP passwords are encrypted with authenticated AES-256-GCM before being stored in the WordPress options table. The authentication tag is verified during decryption, so modified or corrupted ciphertext is rejected. If OpenSSL or secure random generation is unavailable, the plugin refuses to save a new password instead of silently storing it in plaintext.
 
-**No manual key setup is required.** On first use, the plugin automatically derives its encryption key from the site's WordPress AUTH salt and uses it for AES-256-GCM. The key is not stored in the WordPress options table, so a database-only copy does not also contain the encryption key.
+**No manual key setup is required.** The plugin automatically derives its encryption key from the site's WordPress AUTH salt (through `wp_salt( 'auth' )`) and uses it for AES-256-GCM. On a normally configured WordPress site, the authentication salts are kept in `wp-config.php`. If WordPress is using its fallback salt storage, the effective secret may instead be stored in the database.
 
 For sites that need the SMTP credentials to remain decryptable after WordPress authentication salts are rotated, an administrator can optionally define a dedicated stable secret in wp-config.php:
 
