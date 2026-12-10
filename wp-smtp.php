@@ -20,6 +20,8 @@ if ( ! defined( 'ABSPATH' ) ) {
 final class WP_SMTP {
 	const OPTION_NAME = 'wp_smtp_settings';
 	const PAGE_SLUG   = 'wp-smtp';
+	const ENCRYPTION_PREFIX = 'enc:v2:';
+	const LEGACY_ENCRYPTION_PREFIX = 'enc:';
 
 	/** @var array<string,mixed> */
 	private $settings = array();
@@ -33,6 +35,7 @@ final class WP_SMTP {
 		add_action( 'phpmailer_init', array( $this, 'configure_phpmailer' ), 10, 1 );
 		add_action( 'admin_post_wp_smtp_send_test', array( $this, 'send_test_email' ) );
 		add_action( 'admin_notices', array( $this, 'render_test_notice' ) );
+		add_action( 'admin_notices', array( $this, 'render_security_notices' ) );
 		add_filter( 'plugin_action_links_' . plugin_basename( __FILE__ ), array( $this, 'plugin_action_links' ) );
 	}
 
@@ -77,11 +80,11 @@ final class WP_SMTP {
 	}
 
 	public function sanitize_settings( $input ) {
-		$input    = is_array( $input ) ? $input : array();
-		$previous = wp_parse_args( get_option( self::OPTION_NAME, array() ), $this->defaults() );
-		$host     = isset( $input['host'] ) ? sanitize_text_field( wp_unslash( $input['host'] ) ) : '';
-		$port     = isset( $input['port'] ) ? absint( $input['port'] ) : 587;
-		$from     = isset( $input['from_email'] ) ? sanitize_email( wp_unslash( $input['from_email'] ) ) : '';
+		$input      = is_array( $input ) ? $input : array();
+		$previous   = wp_parse_args( get_option( self::OPTION_NAME, array() ), $this->defaults() );
+		$host       = isset( $input['host'] ) ? sanitize_text_field( wp_unslash( $input['host'] ) ) : '';
+		$port       = isset( $input['port'] ) ? absint( $input['port'] ) : 587;
+		$from       = isset( $input['from_email'] ) ? sanitize_email( wp_unslash( $input['from_email'] ) ) : '';
 		$encryption = isset( $input['encryption'] ) ? sanitize_key( $input['encryption'] ) : 'tls';
 
 		if ( ! in_array( $encryption, array( 'none', 'ssl', 'tls' ), true ) ) {
@@ -92,7 +95,18 @@ final class WP_SMTP {
 		if ( '' === $password ) {
 			$password = $previous['password'];
 		} else {
-			$password = $this->encrypt_password( $password );
+			$encrypted_password = $this->encrypt_password( $password );
+			if ( false === $encrypted_password ) {
+				add_settings_error(
+					self::OPTION_NAME,
+					'wp_smtp_encryption_unavailable',
+					__( 'The SMTP password was not saved because secure encryption is unavailable. Enable the PHP OpenSSL extension and try again.', 'wp-smtp' ),
+					'error'
+				);
+				$password = $previous['password'];
+			} else {
+				$password = $encrypted_password;
+			}
 		}
 
 		return array(
@@ -109,48 +123,147 @@ final class WP_SMTP {
 	}
 
 	/**
-	 * Encrypt SMTP credentials before storing them in the WordPress options table.
-	 * The encryption key is derived from the site's WordPress authentication salt.
+	 * Derive a fixed-length key from a site-specific secret.
+	 *
+	 * Define WP_SMTP_ENCRYPTION_KEY in wp-config.php to keep credentials
+	 * decryptable when WordPress authentication salts are rotated.
+	 *
+	 * @return string|false
 	 */
-	private function encrypt_password( $password ) {
-		if ( ! function_exists( 'openssl_encrypt' ) || ! function_exists( 'openssl_random_pseudo_bytes' ) ) {
-			return $password;
+	private function encryption_key() {
+		$secret = '';
+
+		if ( defined( 'WP_SMTP_ENCRYPTION_KEY' ) && is_string( WP_SMTP_ENCRYPTION_KEY ) ) {
+			$secret = WP_SMTP_ENCRYPTION_KEY;
+		} else {
+			$secret = wp_salt( 'auth' );
 		}
 
-		$iv = openssl_random_pseudo_bytes( 16 );
-		if ( false === $iv ) {
-			return $password;
+		if ( ! is_string( $secret ) || strlen( $secret ) < 32 || ! function_exists( 'hash_hkdf' ) ) {
+			return false;
 		}
 
-		$key = hash( 'sha256', wp_salt( 'auth' ), true );
-		$encrypted = openssl_encrypt( $password, 'aes-256-cbc', $key, OPENSSL_RAW_DATA, $iv );
-
-		return false === $encrypted ? $password : 'enc:' . base64_encode( $iv . $encrypted );
+		return hash_hkdf( 'sha256', $secret, 32, 'wp-smtp-password-encryption-v2', 'wp-smtp' );
 	}
 
 	/**
-	 * Decrypt a stored SMTP password. Plaintext values remain supported for older installs.
+	 * Encrypt a password using authenticated AES-256-GCM.
+	 *
+	 * @param string $password Plaintext password.
+	 * @return string|false Versioned, base64-encoded payload or false on failure.
 	 */
-	private function decrypt_password( $password ) {
-		if ( 0 !== strpos( (string) $password, 'enc:' ) ) {
-			return (string) $password;
+	private function encrypt_password( $password ) {
+		if ( ! function_exists( 'openssl_encrypt' ) || ! function_exists( 'random_bytes' ) ) {
+			return false;
 		}
 
-		if ( ! function_exists( 'openssl_decrypt' ) ) {
+		$key = $this->encryption_key();
+		if ( false === $key ) {
+			return false;
+		}
+
+		try {
+			$iv = random_bytes( 12 );
+		} catch ( Exception $exception ) {
+			return false;
+		}
+
+		$tag       = '';
+		$ciphertext = openssl_encrypt( $password, 'aes-256-gcm', $key, OPENSSL_RAW_DATA, $iv, $tag, '', 16 );
+		if ( false === $ciphertext || 16 !== strlen( $tag ) ) {
+			return false;
+		}
+
+		return self::ENCRYPTION_PREFIX . base64_encode( $iv . $tag . $ciphertext );
+	}
+
+	/**
+	 * Decrypt current or legacy credentials.
+	 *
+	 * Legacy CBC and plaintext values are accepted only to migrate existing
+	 * installations. New credentials are never stored without encryption.
+	 *
+	 * @param string $stored Stored password.
+	 * @return string|false Plaintext password or false when decryption fails.
+	 */
+	private function decrypt_password( $stored ) {
+		$stored = (string) $stored;
+
+		if ( 0 === strpos( $stored, self::ENCRYPTION_PREFIX ) ) {
+			if ( ! function_exists( 'openssl_decrypt' ) ) {
+				return false;
+			}
+
+			$payload = base64_decode( substr( $stored, strlen( self::ENCRYPTION_PREFIX ) ), true );
+			if ( false === $payload || strlen( $payload ) < 29 ) {
+				return false;
+			}
+
+			$key = $this->encryption_key();
+			if ( false === $key ) {
+				return false;
+			}
+
+			$iv         = substr( $payload, 0, 12 );
+			$tag        = substr( $payload, 12, 16 );
+			$ciphertext = substr( $payload, 28 );
+
+			$plaintext = openssl_decrypt( $ciphertext, 'aes-256-gcm', $key, OPENSSL_RAW_DATA, $iv, $tag );
+			return false === $plaintext ? false : $plaintext;
+		}
+
+		if ( 0 === strpos( $stored, self::LEGACY_ENCRYPTION_PREFIX ) ) {
+			if ( ! function_exists( 'openssl_decrypt' ) ) {
+				return false;
+			}
+
+			$payload = base64_decode( substr( $stored, strlen( self::LEGACY_ENCRYPTION_PREFIX ) ), true );
+			if ( false === $payload || strlen( $payload ) <= 16 ) {
+				return false;
+			}
+
+			$iv   = substr( $payload, 0, 16 );
+			$data = substr( $payload, 16 );
+			$key  = hash( 'sha256', wp_salt( 'auth' ), true );
+
+			$plaintext = openssl_decrypt( $data, 'aes-256-cbc', $key, OPENSSL_RAW_DATA, $iv );
+			return false === $plaintext ? false : $plaintext;
+		}
+
+		// Backward compatibility for installations that stored plaintext before encryption.
+		return $stored;
+	}
+
+	/**
+	 * Read a stored password and transparently migrate legacy values to GCM.
+	 *
+	 * @param string $stored Stored password.
+	 * @return string Plaintext password, or an empty string if it cannot be read.
+	 */
+	private function get_smtp_password( $stored ) {
+		$stored = (string) $stored;
+		if ( '' === $stored ) {
 			return '';
 		}
 
-		$payload = base64_decode( substr( $password, 4 ), true );
-		if ( false === $payload || strlen( $payload ) <= 16 ) {
+		$plaintext = $this->decrypt_password( $stored );
+		if ( false === $plaintext ) {
 			return '';
 		}
 
-		$iv = substr( $payload, 0, 16 );
-		$data = substr( $payload, 16 );
-		$key = hash( 'sha256', wp_salt( 'auth' ), true );
-		$decrypted = openssl_decrypt( $data, 'aes-256-cbc', $key, OPENSSL_RAW_DATA, $iv );
+		if ( 0 !== strpos( $stored, self::ENCRYPTION_PREFIX ) ) {
+			$encrypted = $this->encrypt_password( $plaintext );
+			if ( false !== $encrypted ) {
+				$options = get_option( self::OPTION_NAME, array() );
+				if ( ! is_array( $options ) ) {
+					$options = array();
+				}
+				$options['password'] = $encrypted;
+				update_option( self::OPTION_NAME, $options, false );
+			}
+		}
 
-		return false === $decrypted ? '' : $decrypted;
+		return $plaintext;
 	}
 
 	public function configure_phpmailer( $phpmailer ) {
@@ -165,13 +278,13 @@ final class WP_SMTP {
 		$phpmailer->Port        = (int) $settings['port'];
 		$phpmailer->SMTPAuth    = ! empty( $settings['auth'] );
 		$phpmailer->Username    = $settings['username'];
-		$phpmailer->Password    = $this->decrypt_password( $settings['password'] );
+		$phpmailer->Password    = $this->get_smtp_password( $settings['password'] );
 		$phpmailer->SMTPSecure  = 'none' === $settings['encryption'] ? '' : $settings['encryption'];
 		$phpmailer->SMTPAutoTLS = 'none' !== $settings['encryption'];
 
 		if ( ! empty( $settings['from_email'] ) && is_email( $settings['from_email'] ) ) {
-			$from_name   = ! empty( $settings['from_name'] ) ? $settings['from_name'] : get_bloginfo( 'name' );
-			$site_host   = wp_parse_url( home_url(), PHP_URL_HOST );
+			$from_name    = ! empty( $settings['from_name'] ) ? $settings['from_name'] : get_bloginfo( 'name' );
+			$site_host    = wp_parse_url( home_url(), PHP_URL_HOST );
 			$default_from = $site_host ? 'wordpress@' . $site_host : '';
 
 			// Respect a sender set by another plugin unless forcing is enabled.
@@ -218,6 +331,9 @@ final class WP_SMTP {
 								<option value="none" <?php selected( $settings['encryption'], 'none' ); ?>><?php esc_html_e( 'None', 'wp-smtp' ); ?></option>
 							</select>
 							<p class="description"><?php esc_html_e( 'Typical ports: 587 for STARTTLS and 465 for SSL.', 'wp-smtp' ); ?></p>
+							<?php if ( ! empty( $settings['auth'] ) && 'none' === $settings['encryption'] ) : ?>
+								<p class="description" style="color:#b32d2e"><?php esc_html_e( 'Warning: SMTP authentication is enabled without transport encryption. Credentials may be exposed in transit. Use TLS or SSL whenever your provider supports it.', 'wp-smtp' ); ?></p>
+							<?php endif; ?>
 						</td>
 					</tr>
 					<tr>
@@ -264,6 +380,27 @@ final class WP_SMTP {
 		<?php
 	}
 
+	public function render_security_notices() {
+		if ( ! current_user_can( 'manage_options' ) ) {
+			return;
+		}
+
+		if ( ! function_exists( 'openssl_encrypt' ) || ! function_exists( 'openssl_decrypt' ) ) {
+			echo '<div class="notice notice-error"><p>' . esc_html__( 'WP SMTP requires the PHP OpenSSL extension to securely store SMTP passwords. New passwords cannot be saved until OpenSSL is enabled.', 'wp-smtp' ) . '</p></div>';
+		}
+
+		$settings = wp_parse_args( get_option( self::OPTION_NAME, array() ), $this->defaults() );
+		if ( ! empty( $settings['auth'] ) && 'none' === $settings['encryption'] && ! empty( $settings['host'] ) ) {
+			echo '<div class="notice notice-warning"><p>' . esc_html__( 'WP SMTP is configured to authenticate without TLS/SSL. SMTP credentials may be exposed while in transit.', 'wp-smtp' ) . '</p></div>';
+		}
+
+		if ( ! empty( $settings['password'] ) && 0 !== strpos( (string) $settings['password'], self::ENCRYPTION_PREFIX ) ) {
+			echo '<div class="notice notice-warning"><p>' . esc_html__( 'WP SMTP found a legacy SMTP password. It will be migrated to authenticated encryption when the next email is sent. Keep your WordPress authentication salts unchanged until migration completes, or define WP_SMTP_ENCRYPTION_KEY as documented in the README.', 'wp-smtp' ) . '</p></div>';
+		} elseif ( ! empty( $settings['password'] ) && false === $this->decrypt_password( $settings['password'] ) ) {
+			echo '<div class="notice notice-error"><p>' . esc_html__( 'WP SMTP cannot decrypt the saved SMTP password. Restore the original WP_SMTP_ENCRYPTION_KEY/WordPress salts or enter the SMTP password again.', 'wp-smtp' ) . '</p></div>';
+		}
+	}
+
 	public function send_test_email() {
 		if ( ! current_user_can( 'manage_options' ) ) {
 			wp_die( esc_html__( 'You are not allowed to perform this action.', 'wp-smtp' ) );
@@ -288,11 +425,12 @@ final class WP_SMTP {
 	}
 
 	public function render_test_notice() {
-		if ( ! current_user_can( 'manage_options' ) || empty( $_GET['wp-smtp-test'] ) ) {
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended,WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Read-only query parameter selects a fixed notice and does not change site state.
+		$result = isset( $_GET['wp-smtp-test'] ) ? sanitize_key( wp_unslash( $_GET['wp-smtp-test'] ) ) : '';
+
+		if ( ! current_user_can( 'manage_options' ) || '' === $result ) {
 			return;
 		}
-
-		$result = sanitize_key( wp_unslash( $_GET['wp-smtp-test'] ) );
 		$messages = array(
 			'success' => array( 'success', __( 'Test email sent successfully. Check the recipient inbox and spam folder.', 'wp-smtp' ) ),
 			'failed'  => array( 'error', __( 'WordPress could not send the test email. Check the SMTP host, port, encryption, credentials and server mail logs.', 'wp-smtp' ) ),
