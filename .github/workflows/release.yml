@@ -168,7 +168,7 @@ jobs:
           set -euo pipefail
           SLUG="${GITHUB_REPOSITORY#*/}"
           mkdir -p "dist/${SLUG}"
-          rsync -a ./ "dist/${SLUG}/" --exclude '.git' --exclude '.github' --exclude 'dist' --exclude '.wp-env*' --exclude 'tests' --exclude 'node_modules' --exclude 'tests'
+          rsync -a ./ "dist/${SLUG}/" --exclude '.git' --exclude '.github' --exclude 'dist' --exclude '.wp-env*' --exclude 'tests' --exclude 'node_modules'
           cd dist
           zip -qr "${SLUG}.zip" "${SLUG}"
           unzip -t "${SLUG}.zip"
@@ -202,6 +202,8 @@ jobs:
           unzip -t dist/wp-smtp.zip
           unzip -q dist/wp-smtp.zip -d extracted
           test -f extracted/wp-smtp/wp-smtp.php
+          test -f extracted/wp-smtp/wp-store.json
+          php -r '$m=json_decode(file_get_contents("extracted/wp-smtp/wp-store.json"), true); if (!is_array($m) || ($m["type"] ?? "") !== "plugin" || ($m["slug"] ?? "") !== "wp-smtp" || ($m["version"] ?? "") !== "${{ needs.build.outputs.version }}") { fwrite(STDERR, "WP-Store manifest does not match package metadata.\\n"); exit(1); }'
           HEADER_VERSION="$(grep -m1 'Version:' extracted/wp-smtp/wp-smtp.php | awk -F': ' '{print $2}')"
           README_VERSION="$(grep -m1 '^Stable tag:' extracted/wp-smtp/readme.txt | awk -F': ' '{print $2}')"
           test "$HEADER_VERSION" = "${{ needs.build.outputs.version }}"
@@ -292,10 +294,13 @@ jobs:
       - name: Build PR ZIP
         run: |
           mkdir -p dist/wp-smtp
-          rsync -a ./ dist/wp-smtp/ --exclude '.git' --exclude '.github' --exclude 'dist' --exclude '.wp-env*'
+          rsync -a ./ dist/wp-smtp/ --exclude '.git' --exclude '.github' --exclude 'dist' --exclude '.wp-env*' --exclude 'tests' --exclude 'node_modules'
           cd dist
           zip -qr wp-smtp.zip wp-smtp
           unzip -t wp-smtp.zip
+          unzip -q wp-smtp.zip -d extracted
+          test -f extracted/wp-smtp/wp-store.json
+          php -r '$m=json_decode(file_get_contents("extracted/wp-smtp/wp-store.json"), true); if (!is_array($m) || ($m["type"] ?? "") !== "plugin" || ($m["slug"] ?? "") !== "wp-smtp") { fwrite(STDERR, "WP-Store package manifest is invalid.\\n"); exit(1); }'
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:
           name: wordpress-pr-build
