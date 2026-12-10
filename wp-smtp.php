@@ -423,11 +423,11 @@ final class WP_SMTP {
 	}
 
 	public function render_test_notice() {
-		if ( ! current_user_can( 'manage_options' ) || empty( $_GET['wp-smtp-test'] ) ) {
+		$result = isset( $_GET['wp-smtp-test'] ) ? sanitize_key( wp_unslash( $_GET['wp-smtp-test'] ) ) : '';
+
+		if ( ! current_user_can( 'manage_options' ) || '' === $result ) {
 			return;
 		}
-
-		$result = sanitize_key( wp_unslash( $_GET['wp-smtp-test'] ) );
 		$messages = array(
 			'success' => array( 'success', __( 'Test email sent successfully. Check the recipient inbox and spam folder.', 'wp-smtp' ) ),
 			'failed'  => array( 'error', __( 'WordPress could not send the test email. Check the SMTP host, port, encryption, credentials and server mail logs.', 'wp-smtp' ) ),
