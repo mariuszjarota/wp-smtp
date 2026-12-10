@@ -10,12 +10,12 @@ permissions:
   contents: read
 
 concurrency:
-  group: wp-smtp-release-${ github.ref }
+  group: wp-smtp-release-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   php:
-    name: PHP ${ matrix.php } syntax
+    name: PHP ${{ matrix.php }} syntax
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -25,7 +25,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
       - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962
         with:
-          php-version: ${ matrix.php }
+          php-version: ${{ matrix.php }}
           coverage: none
       - name: Lint PHP files
         run: find . -name '*.php' -not -path './.git/*' -print0 | xargs -0 -n1 php -l
@@ -55,7 +55,7 @@ jobs:
           docker run --rm -v "$PWD:/repo" zricethezav/gitleaks:v8.24.2 detect --source=/repo --log-opts=--all --redact --exit-code=1
 
   wordpress:
-    name: WordPress ${ matrix.wordpress } activation and security tests
+    name: WordPress ${{ matrix.wordpress }} activation and security tests
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
@@ -68,7 +68,7 @@ jobs:
         run: |
           cat > .wp-env.json <<'JSON'
           {
-            "core": "WordPress/WordPress#${ matrix.wordpress }",
+            "core": "WordPress/WordPress#${{ matrix.wordpress }}",
             "plugins": ["."],
             "testsEnvironment": false
           }
@@ -104,8 +104,8 @@ jobs:
     needs: [php, wordpress, security]
     runs-on: ubuntu-latest
     outputs:
-      version: ${ steps.version.outputs.value }
-      skip_release: ${ steps.version.outputs.skip_release }
+      version: ${{ steps.version.outputs.value }}
+      skip_release: ${{ steps.version.outputs.skip_release }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -113,7 +113,7 @@ jobs:
       - name: Calculate semantic version from published release
         id: version
         env:
-          GH_TOKEN: ${ github.token }
+          GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
@@ -176,7 +176,7 @@ jobs:
           retention-days: 14
 
   packaged-compatibility:
-    name: Install release ZIP on WordPress ${ matrix.wordpress }
+    name: Install release ZIP on WordPress ${{ matrix.wordpress }}
     if: needs.build.outputs.skip_release != 'true'
     needs: build
     runs-on: ubuntu-latest
@@ -199,13 +199,13 @@ jobs:
           test -f extracted/wp-smtp/wp-smtp.php
           HEADER_VERSION="$(grep -m1 'Version:' extracted/wp-smtp/wp-smtp.php | awk -F': ' '{print $2}')"
           README_VERSION="$(grep -m1 '^Stable tag:' extracted/wp-smtp/readme.txt | awk -F': ' '{print $2}')"
-          test "$HEADER_VERSION" = "${ needs.build.outputs.version }"
-          test "$README_VERSION" = "${ needs.build.outputs.version }"
+          test "$HEADER_VERSION" = "${{ needs.build.outputs.version }}"
+          test "$README_VERSION" = "${{ needs.build.outputs.version }}"
       - name: Configure clean WordPress
         run: |
           cat > .wp-env.json <<'JSON'
           {
-            "core": "WordPress/WordPress#${ matrix.wordpress }",
+            "core": "WordPress/WordPress#${{ matrix.wordpress }}",
             "plugins": [],
             "testsEnvironment": false
           }
@@ -238,11 +238,11 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: ${ github.sha }
+          ref: ${{ github.sha }}
           fetch-depth: 0
       - name: Commit version, tag and push
         env:
-          VERSION: ${ needs.build.outputs.version }
+          VERSION: ${{ needs.build.outputs.version }}
         run: |
           set -euo pipefail
           git config user.name "github-actions[bot]"
@@ -270,8 +270,8 @@ jobs:
       - name: Publish tested ZIP asset
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65
         with:
-          tag_name: v${ needs.build.outputs.version }
-          name: WP SMTP v${ needs.build.outputs.version }
+          tag_name: v${{ needs.build.outputs.version }}
+          name: WP SMTP v${{ needs.build.outputs.version }}
           files: dist/wp-smtp.zip
           generate_release_notes: true
           make_latest: true
