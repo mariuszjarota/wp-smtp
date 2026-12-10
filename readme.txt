@@ -4,7 +4,7 @@ Tags: smtp, email, mail, phpmailer
 Requires at least: 7.1.5
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 1.1.2
+Stable tag: 1.1.3
 License: GPL-2.0-or-later
 License URI: https://www.gnu.org/licenses/old-licenses/gpl-2.0.html
 
