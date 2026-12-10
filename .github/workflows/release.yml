@@ -163,7 +163,7 @@ jobs:
           set -euo pipefail
           SLUG="${GITHUB_REPOSITORY#*/}"
           mkdir -p "dist/${SLUG}"
-          rsync -a ./ "dist/${SLUG}/" --exclude '.git' --exclude '.github' --exclude 'dist' --exclude '.wp-env*' --exclude 'node_modules'
+          rsync -a ./ "dist/${SLUG}/" --exclude '.git' --exclude '.github' --exclude 'dist' --exclude '.wp-env*' --exclude 'tests' --exclude 'node_modules' --exclude 'tests'
           cd dist
           zip -qr "${SLUG}.zip" "${SLUG}"
           unzip -t "${SLUG}.zip"
