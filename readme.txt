@@ -37,7 +37,7 @@ Features:
 
 Only administrators with the manage_options capability can change settings or send test messages. Settings forms use WordPress nonces and passwords are never rendered back into the password field.
 
-New passwords are encrypted with authenticated AES-256-GCM. The PHP OpenSSL extension is required; the plugin refuses to save a new password if secure encryption is unavailable. For production sites, configure the WP_SMTP_ENCRYPTION_KEY constant in wp-config.php before saving SMTP credentials. Changing the constant or WordPress salts later can make saved passwords unreadable. See README.md for key management and migration details.
+New passwords are encrypted with authenticated AES-256-GCM. The plugin automatically derives its encryption key from the WordPress AUTH salt; no manual setup is required. The PHP OpenSSL extension is required, and the plugin refuses to save a password if secure encryption is unavailable. An optional WP_SMTP_ENCRYPTION_KEY constant can be configured in wp-config.php when a dedicated key independent of WordPress salts is required. Changing the key or WordPress salts can make saved passwords unreadable. See README.md for details.
 
 Use TLS or SSL when SMTP authentication is enabled. The None encryption mode may expose credentials in transit.
 
