@@ -22,7 +22,7 @@ jobs:
       matrix:
         php: ['7.4', '8.2', '8.3']
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
       - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962
         with:
           php-version: ${{ matrix.php }}
@@ -34,7 +34,7 @@ jobs:
     name: Static security and secret scanning
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           fetch-depth: 0
       - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962
@@ -63,7 +63,7 @@ jobs:
       matrix:
         wordpress: ['7.1.5', '7.2']
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
       - name: Configure WordPress test environment
         run: |
           cat > .wp-env.json <<'JSON'
@@ -107,7 +107,7 @@ jobs:
       version: ${{ steps.version.outputs.value }}
       skip_release: ${{ steps.version.outputs.skip_release }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           fetch-depth: 0
       - name: Calculate semantic version from published release
@@ -167,7 +167,7 @@ jobs:
           cd dist
           zip -qr "${SLUG}.zip" "${SLUG}"
           unzip -t "${SLUG}.zip"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         if: steps.version.outputs.skip_release != 'true'
         with:
           name: wordpress-build
@@ -186,7 +186,7 @@ jobs:
       matrix:
         wordpress: ['7.1.5', '7.2']
     steps:
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53
         with:
           name: wordpress-build
           path: dist
@@ -236,7 +236,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           ref: ${{ github.sha }}
           fetch-depth: 0
@@ -263,12 +263,12 @@ jobs:
           if ! git diff --cached --quiet; then git commit -m "chore(release): v$VERSION [skip ci]"; fi
           git tag "v$VERSION"
           git push --atomic origin "HEAD:refs/heads/$GITHUB_REF_NAME" "refs/tags/v$VERSION"
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53
         with:
           name: wordpress-build
           path: dist
       - name: Publish tested ZIP asset
-        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65
+        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60
         with:
           tag_name: v${{ needs.build.outputs.version }}
           name: WP SMTP v${{ needs.build.outputs.version }}
@@ -281,7 +281,7 @@ jobs:
     needs: [php, wordpress, security]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
       - name: Build PR ZIP
         run: |
           mkdir -p dist/wp-smtp
@@ -289,7 +289,7 @@ jobs:
           cd dist
           zip -qr wp-smtp.zip wp-smtp
           unzip -t wp-smtp.zip
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:
           name: wordpress-pr-build
           path: dist/wp-smtp.zip
