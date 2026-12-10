@@ -22,13 +22,15 @@ Common settings are port 587 with STARTTLS or port 465 with SSL. Your email prov
 
 New SMTP passwords are encrypted with authenticated AES-256-GCM before being stored in the WordPress options table. The authentication tag is verified during decryption, so modified or corrupted ciphertext is rejected. If OpenSSL or secure random generation is unavailable, the plugin refuses to save a new password instead of silently storing it in plaintext.
 
-By default, the encryption key is derived from the WordPress AUTH salt. This is convenient, but changing WordPress salts can make previously stored SMTP credentials impossible to decrypt. For production sites, define a dedicated stable secret in wp-config.php **before saving SMTP credentials**:
+**No manual key setup is required.** On first use, the plugin automatically derives its encryption key from the site's WordPress AUTH salt and uses it for AES-256-GCM. The key is not stored in the WordPress options table, so a database-only copy does not also contain the encryption key.
+
+For sites that need the SMTP credentials to remain decryptable after WordPress authentication salts are rotated, an administrator can optionally define a dedicated stable secret in wp-config.php:
 
 ```php
-define( 'WP_SMTP_ENCRYPTION_KEY', 'replace-with-a-unique-random-secret-at-least-32-characters-long' );
+define( 'WP_SMTP_ENCRYPTION_KEY', 'a-unique-random-secret-at-least-32-characters-long' );
 ```
 
-Generate a unique value, for example with openssl rand -hex 32. Keep it outside version control, back it up securely, and use the same value when restoring the site. Do not publish it, put it in a support ticket, or reuse it on other sites. Set this constant before saving credentials or before upgrading to the AES-GCM version. If credentials have already been encrypted by this version using the WordPress salt, adding or changing the constant will make them unreadable; remove the constant to restore the previous key, or re-enter and save the SMTP password after choosing the new key.
+If you choose this optional override, generate a unique value (for example, with `openssl rand -hex 32`), keep it outside version control, back it up securely, and use the same value when restoring the site. Do not publish it, put it in a support ticket, or reuse it on other sites. Do not add or change this constant after credentials have already been encrypted unless you are prepared to restore the previous key or re-enter the SMTP password. Changing the WordPress AUTH salts when using the default automatic key can also make previously stored credentials impossible to decrypt.
 
 Older enc: AES-CBC values and historical plaintext values remain readable for migration. When WordPress next sends mail through the plugin, the credential is re-encrypted and the stored option is updated to the enc:v2: AES-GCM format. If the original WordPress salt has already changed, legacy CBC credentials cannot be recovered by the plugin; enter the SMTP password again.
 
