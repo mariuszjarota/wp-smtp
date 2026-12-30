@@ -2,7 +2,7 @@
 /**
  * Plugin Name: WP SMTP
  * Description: Configure WordPress email delivery through your own SMTP server.
- * Version: 1.1.3
+ * Version: 1.1.4
  * Author: Mariusz Jarota
  * Author URI: https://www.mariuszjarota.pl
  * Requires at least: 7.1.5
