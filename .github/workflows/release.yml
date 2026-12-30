@@ -159,6 +159,9 @@ jobs:
             if (1 !== $plugin_count || 1 !== $readme_count) { fwrite(STDERR, "Could not update plugin/readme version metadata.\n"); exit(1); }
             file_put_contents("wp-smtp.php", $plugin);
             file_put_contents("readme.txt", $readme);
+            $manifest = preg_replace("/(\"version\":\s*\")[^\"]*(\")/", "\${1}" . $version . "\${2}", file_get_contents("wp-store.json"), 1, $manifest_count);
+            if (1 !== $manifest_count) { fwrite(STDERR, "Could not update wp-store.json version.\n"); exit(1); }
+            file_put_contents("wp-store.json", $manifest);
           '
           echo "value=$VERSION" >> "$GITHUB_OUTPUT"
           echo "skip_release=false" >> "$GITHUB_OUTPUT"
@@ -265,8 +268,11 @@ jobs:
             if (1 !== $plugin_count || 1 !== $readme_count) { fwrite(STDERR, "Could not write release version metadata.\n"); exit(1); }
             file_put_contents("wp-smtp.php", $plugin);
             file_put_contents("readme.txt", $readme);
+            $manifest = preg_replace("/(\"version\":\s*\")[^\"]*(\")/", "\${1}" . $version . "\${2}", file_get_contents("wp-store.json"), 1, $manifest_count);
+            if (1 !== $manifest_count) { fwrite(STDERR, "Could not update wp-store.json version.\n"); exit(1); }
+            file_put_contents("wp-store.json", $manifest);
           '
-          git add wp-smtp.php readme.txt
+          git add wp-smtp.php readme.txt wp-store.json
           if ! git diff --cached --quiet; then git commit -m "chore(release): v$VERSION [skip ci]"; fi
           git tag "v$VERSION"
           git push --atomic origin "HEAD:refs/heads/$GITHUB_REF_NAME" "refs/tags/v$VERSION"
